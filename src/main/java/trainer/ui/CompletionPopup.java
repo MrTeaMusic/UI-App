@@ -38,6 +38,7 @@ import java.util.function.Supplier;
 /**
  * Autovervollständigung für den Editor: erscheint nach einem Punkt oder nach zwei getippten
  * Buchstaben, mit Strg+Leertaste jederzeit. Pfeiltasten wählen, Enter oder Tab übernimmt, Esc schließt.
+ * Ist die Liste zu, erweitert Tab ein Live-Template-Kürzel wie sout oder psvm.
  */
 final class CompletionPopup {
 
@@ -108,6 +109,11 @@ final class CompletionPopup {
             @Override
             public void keyPressed(KeyEvent e) {
                 if (!popup.isVisible()) {
+                    // Live-Template: Kürzel tippen, dann Tab (z. B. sout, psvm, fori)
+                    if (e.getKeyCode() == KeyEvent.VK_TAB && e.getModifiersEx() == 0
+                            && text.getSelectionStart() == text.getSelectionEnd() && expandTemplate()) {
+                        e.consume();
+                    }
                     return;
                 }
                 switch (e.getKeyCode()) {
@@ -218,12 +224,31 @@ final class CompletionPopup {
         list.ensureIndexIsVisible(i);
     }
 
+    private boolean expandTemplate() {
+        String s = text.getText().replace("\r\n", "\n");
+        int caret = Math.min(text.getCaretPosition(), s.length());
+        if (inCommentOrString(s, caret)) {
+            return false;
+        }
+        Completion.Item it = Completion.expandTemplate(s, caret);
+        if (it == null) {
+            return false;
+        }
+        insert(it, it.from());
+        return true;
+    }
+
     private void accept() {
         Completion.Item it = list.getSelectedValue();
         hide();
         if (it == null) {
             return;
         }
+        insert(it, it.from() >= 0 ? it.from() : replaceFrom);
+    }
+
+    /** Ersetzt den Text von "from" bis zum Cursor durch den Vorschlag. */
+    private void insert(Completion.Item it, int from) {
         int caret = text.getCaretPosition();
         String indent = lineIndent(caret);
         String ins = it.insert().replace("\n", "\n" + indent);
@@ -231,9 +256,9 @@ final class CompletionPopup {
         ins = ins.replace(String.valueOf(Completion.CARET), "");
         inserting = true;
         try {
-            text.getDocument().remove(replaceFrom, caret - replaceFrom);
-            text.getDocument().insertString(replaceFrom, ins, null);
-            text.setCaretPosition(replaceFrom + (mark >= 0 ? mark : ins.length()));
+            text.getDocument().remove(from, caret - from);
+            text.getDocument().insertString(from, ins, null);
+            text.setCaretPosition(from + (mark >= 0 ? mark : ins.length()));
         } catch (BadLocationException ignored) {
             // egal
         } finally {

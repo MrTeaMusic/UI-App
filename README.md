@@ -35,9 +35,26 @@ Ohne IntelliJ: `mvn package` und dann `java -jar target/swing-klausurtrainer-1.0
 
 Auf dem Mac gilt ⌘ statt Strg: ⌘B kompiliert, ⌘R führt aus, ⌘↩ prüft.
 
-Weitere Kürzel im Editor: Tab rückt ein, Shift+Tab rückt aus, Strg+/ kommentiert aus, Strg+Z macht rückgängig.
+Weitere Kürzel im Editor (wie in IntelliJ, auf dem Mac ⌘ statt Strg):
 
-**Autovervollständigung:** Wie in IntelliJ erscheinen beim Tippen Vorschläge, nach einem Punkt (`model.`, `JOptionPane.`) oder nach zwei Buchstaben (`setT…`). Mit ↑ ↓ wählst du, Enter oder Tab übernimmt, Esc schließt. Strg+Leertaste öffnet die Liste jederzeit (auf dem Mac ist Ctrl+Leertaste oft für die Eingabequelle belegt, dann einfach weitertippen). Vorgeschlagen werden Methoden und Konstanten der Swing- und Java-Klassen, deine eigenen Klassen und Variablen sowie Abkürzungen wie `sout` (System.out.println), `psvm` (main-Methode) und `fori` (for-Schleife). Was in den Musterlösungen vorkommt, steht weiter oben.
+| Kürzel | Mac | Was passiert |
+|---|---|---|
+| Strg+Alt+L | ⌥⌘L | Code formatieren: Einrückung und Leerzeichen wie in IntelliJ |
+| Strg+D | ⌘D | Zeile (oder Markierung) duplizieren |
+| Strg+Y | ⌘⌫ | Zeile löschen |
+| Alt+Shift+↑/↓ | ⌥⇧↑/↓ | Zeile verschieben |
+| Strg+Shift+Enter | ⇧⌘↩ | Anweisung vervollständigen: fehlende `)` und `;` bzw. `{ }` ergänzen |
+| Strg+/ | ⌘/ | Zeilen aus- bzw. einkommentieren |
+| Tab / Shift+Tab | | Einrücken / ausrücken, mit Markierung für alle Zeilen |
+| Strg+Z | ⌘Z | Rückgängig |
+
+Klammern `( [ " '` schließen sich beim Tippen selbst, eine getippte schließende Klammer überschreibt die vorhandene, Enter nach `{` ergänzt die `}`.
+
+**Autovervollständigung:** Wie in IntelliJ erscheinen beim Tippen Vorschläge, nach einem Punkt (`model.`, `JOptionPane.`) oder nach zwei Buchstaben (`setT…`). Mit ↑ ↓ wählst du, Enter oder Tab übernimmt, Esc schließt. Strg+Leertaste öffnet die Liste jederzeit (auf dem Mac ist Ctrl+Leertaste oft für die Eingabequelle belegt, dann einfach weitertippen). Vorgeschlagen werden Methoden und Konstanten der Swing- und Java-Klassen und deine eigenen Klassen und Variablen. Was in den Musterlösungen vorkommt, steht weiter oben.
+
+**Live-Templates** (Kürzel tippen, dann Tab): `sout`, `soutv` (Variable ausgeben), `soutm` (Methodenname), `soutp` (Parameter), `souf`, `serr`, `psvm`/`main`, `fori`, `iter`, `itar`, `ifn`, `inn`, `psf`, `psfs`, `psfi`, `prsf`, `St`, `thr`, `lambda`.
+
+**Postfix-Vervollständigung** (hinter einen Ausdruck tippen): `x.sout`, `x.var`, `x.if`, `x.not`, `x.null`, `x.nn`, `x.for`, `x.fori`, `x.return`, `x.par`, `x.cast`, `x.arg`, `x.try`. Beispiel: `model.getTotalTime().var` wird zu `String totalTime = model.getTotalTime();`.
 
 **Auto-Imports:** Standardmäßig ergänzt der Trainer unsichtbar `javax.swing.*`, `java.awt.*`, `java.awt.event.*`,
 `java.beans.*` und `java.util.*` (in IntelliJ macht das sonst Alt+Enter). Schalte den Haken aus, wenn du Imports selbst üben willst.
@@ -87,6 +104,8 @@ Die App ist selbst eine Swing-Anwendung, du kannst also auch ihren Code als Beis
 | `trainer/ui/Theme.java` | Farben, Schriften, Hell/Dunkel |
 | `trainer/ui/CodeEditor.java` | Editor mit Zeilennummern, Farben und Fehlermarkierung |
 | `trainer/ui/CompletionPopup.java` | Vorschlagsliste im Editor (Tasten, Einfügen) |
+| `trainer/complete/Templates.java` | Live-Templates und Postfix-Vorlagen |
+| `trainer/complete/Formatter.java` | Code formatieren (Einrückung, Leerzeichen) |
 | `trainer/complete/Completion.java` | Sucht die Vorschläge: JDK-Klassen per Reflection, eigene Klassen, Variablen, Snippets |
 | `trainer/compiler/JavaRunner.java` | Kompilieren mit `javax.tools.JavaCompiler` und Starten in einer eigenen JVM |
 | `trainer/compiler/ErrorHelp.java` | Deutsche Erklärungen für typische Compiler-Fehler |
