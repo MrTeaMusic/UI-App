@@ -29,7 +29,12 @@ import java.util.stream.Stream;
 public final class Completion {
 
     /** Ein Vorschlag: was angezeigt wird, was eingefügt wird, und wohin der Cursor danach soll. */
-    public record Item(String label, String detail, String insert, Kind kind, int rank) { }
+    /** from: ab wo ersetzt wird, wenn nicht nur das getippte Wortstück (Postfix wie "name.sout"); sonst -1. */
+    public record Item(String label, String detail, String insert, Kind kind, int rank, int from) {
+        public Item(String label, String detail, String insert, Kind kind, int rank) {
+            this(label, detail, insert, kind, rank, -1);
+        }
+    }
 
     /** Markiert im Einfügetext, wo der Cursor danach stehen soll. */
     public static final char CARET = '\u2038';
@@ -47,7 +52,7 @@ public final class Completion {
             + "new return if else for while do switch case default break continue try catch finally throw throws this super "
             + "int double boolean char long float String true false null import package instanceof abstract").split(" ");
 
-    private static final Set<String> NOT_TYPES = Set.of("new", "return", "else", "if", "for", "while", "switch", "catch",
+    static final Set<String> NOT_TYPES = Set.of("new", "return", "else", "if", "for", "while", "switch", "catch",
             "synchronized", "do", "try", "throw", "case");
 
     private static volatile Map<String, String> jdkClasses;
@@ -62,6 +67,11 @@ public final class Completion {
     private static final Pattern IDENT_BEFORE = Pattern.compile("[A-Za-z_$][\\w$]*$");
 
     private Completion() {
+    }
+
+    /** Live-Template, dessen Kürzel genau vor dem Cursor steht (z. B. "sout" + Tab), sonst null. */
+    public static Item expandTemplate(String text, int caret) {
+        return Templates.expand(text, caret);
     }
 
     /** Lädt die Klassenliste im Hintergrund, damit der erste Vorschlag schnell kommt. */
@@ -87,6 +97,8 @@ public final class Completion {
         if (start > 0 && before.charAt(start - 1) == '.') {
             String qualifier = qualifierBefore(before, start - 1);
             items.addAll(memberItems(qualifier, text, caret, userClasses));
+            items.addAll(Templates.postfix(before, start - 1, qualifier, text, caret,
+                    q -> describe(resolve(q, text, caret, userClasses))));
         } else {
             items.addAll(plainItems(text, caret, userClasses));
         }
@@ -204,6 +216,29 @@ public final class Completion {
         return cur;
     }
 
+    /**
+     * Beschreibt einen aufgelösten Typ für die Postfix-Vorlagen: null, wenn unbekannt oder eine Klasse
+     * (statischer Zugriff); sonst {einfacher Name oder "var", "array"/"list"/"string"/"", Elementtyp}.
+     */
+    private static String[] describe(TypeRef t) {
+        if (t == null || t.statics) {
+            return null;
+        }
+        String simple = t.name.substring(t.name.lastIndexOf('.') + 1).replace('$', '.');
+        if (t.array) {
+            return new String[]{simple + "[]", "array", simple};
+        }
+        Class<?> c = findClass(t.name);
+        String kind = "";
+        if (simple.equals("String")) {
+            kind = "string";
+        } else if (c != null && java.util.Collection.class.isAssignableFrom(c)) {
+            kind = "list";
+        }
+        boolean generic = c != null && c.getTypeParameters().length > 0;
+        return new String[]{generic ? "var" : simple, kind, "var"};
+    }
+
     private static TypeRef typeRef(String t) {
         t = t.replaceAll("<.*>", "").trim();
         boolean array = t.endsWith("[]");
@@ -252,7 +287,7 @@ public final class Completion {
         return found;
     }
 
-    private static String enclosingClass(String text, int caret) {
+    static String enclosingClass(String text, int caret) {
         Matcher m = Pattern.compile("\\bclass\\s+(\\w+)").matcher(text.substring(0, Math.min(caret, text.length())));
         String found = null;
         while (m.find()) {
@@ -422,9 +457,7 @@ public final class Completion {
         for (String k : KEYWORDS) {
             items.add(new Item(k, "Schlüsselwort", k, Kind.KEYWORD, 2));
         }
-        items.add(new Item("sout", "System.out.println(…)", "System.out.println(" + CARET + ");", Kind.SNIPPET, 0));
-        items.add(new Item("psvm", "public static void main", "public static void main(String[] args) {\n    " + CARET + "\n}", Kind.SNIPPET, 0));
-        items.add(new Item("fori", "for-Schleife mit Index", "for (int i = 0; i < " + CARET + "; i++) {\n    \n}", Kind.SNIPPET, 0));
+        items.addAll(Templates.live(text, caret));
         return items;
     }
 
@@ -546,7 +579,7 @@ public final class Completion {
     }
 
     private static final Pattern CLASS_DECL = Pattern.compile("\\b(?:class|interface)\\s+(\\w+)(?:\\s+extends\\s+([\\w.]+))?");
-    private static final Pattern METHOD_DECL = Pattern.compile(
+    static final Pattern METHOD_DECL = Pattern.compile(
             "(?m)^[ \\t]*((?:(?:public|private|protected|static|final|abstract|synchronized)[ \\t]+)*)([\\w.<>\\[\\], ]+?)[ \\t]+(\\w+)[ \\t]*\\(([^)]*)\\)\\s*(?:throws[\\w\\s,.]+)?\\{");
     private static final Pattern FIELD_DECL = Pattern.compile(
             "(?m)^[ \\t]*((?:(?:public|private|protected|static|final)[ \\t]+)+)([\\w.<>\\[\\],]+(?:[ \\t]*<[^;\\n]*?>)?)[ \\t]+(\\w+)[ \\t]*(?:=|;)");

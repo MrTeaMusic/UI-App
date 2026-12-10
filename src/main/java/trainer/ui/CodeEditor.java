@@ -22,6 +22,7 @@ import javax.swing.text.TabSet;
 import javax.swing.text.TabStop;
 import javax.swing.undo.CannotRedoException;
 import javax.swing.undo.CannotUndoException;
+import javax.swing.undo.CompoundEdit;
 import javax.swing.undo.UndoManager;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -32,8 +33,12 @@ import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
+import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -41,6 +46,9 @@ import java.util.regex.Pattern;
 /**
  * Ein kleiner Code-Editor: Zeilennummern, Farben für Java, automatisches Einrücken,
  * Tab = 4 Leerzeichen, Rückgängig (Strg+Z) und rote Markierung für Fehlerzeilen.
+ * Dazu die Helfer aus IntelliJ: Klammern und Anführungszeichen schließen sich selbst, Code formatieren
+ * (⌥⌘L / Strg+Alt+L), Zeile duplizieren (⌘D), löschen (⌘⌫ / Strg+Y), verschieben (⌥⇧↑↓)
+ * und Anweisung vervollständigen (⇧⌘↩).
  */
 public class CodeEditor extends JScrollPane {
 
@@ -61,6 +69,7 @@ public class CodeEditor extends JScrollPane {
     };
     private final StyledDocument doc = text.getStyledDocument();
     private final UndoManager undo = new UndoManager();
+    private CompoundEdit group;
     private final Timer recolor = new Timer(150, e -> highlight());
     private final Set<Integer> errorLines = new HashSet<>();
     private final Gutter gutter = new Gutter();
@@ -116,7 +125,11 @@ public class CodeEditor extends JScrollPane {
                     && de.getType() == DocumentEvent.EventType.CHANGE) {
                 return; // Farbänderungen nicht rückgängig machen
             }
-            undo.addEdit(e.getEdit());
+            if (group != null) {
+                group.addEdit(e.getEdit());
+            } else {
+                undo.addEdit(e.getEdit());
+            }
         });
         installKeys();
     }
@@ -291,10 +304,377 @@ public class CodeEditor extends JScrollPane {
         if (!text.isEditable()) {
             return;
         }
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "indent", () -> text.replaceSelection("    "));
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK), "outdent", this::outdent);
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "indent", this::indent);
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK), "outdent", () -> grouped(this::outdent));
         bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "newline", this::newline);
-        bind(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, menu), "comment", this::toggleComment);
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_SLASH, menu), "comment", () -> grouped(this::toggleComment));
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_L, menu | InputEvent.ALT_DOWN_MASK), "format", this::reformat);
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_D, menu), "duplicate", () -> grouped(this::duplicate));
+        bind(Keys.MAC ? KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, menu) : KeyStroke.getKeyStroke(KeyEvent.VK_Y, menu),
+                "deleteLine", () -> grouped(this::deleteLine));
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK), "lineUp", () -> grouped(() -> moveLines(-1)));
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK), "lineDown", () -> grouped(() -> moveLines(1)));
+        bind(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menu | InputEvent.SHIFT_DOWN_MASK), "completeStatement", () -> grouped(this::completeStatement));
+        text.addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyTyped(KeyEvent e) {
+                if (!e.isControlDown() && !e.isMetaDown() && typed(e.getKeyChar())) {
+                    e.consume();
+                }
+            }
+
+            @Override
+            public void keyPressed(KeyEvent e) {
+                if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE && e.getModifiersEx() == 0 && deletePair()) {
+                    e.consume();
+                }
+            }
+        });
+    }
+
+    /** Fasst mehrere Änderungen zu einem Schritt für Rückgängig zusammen. */
+    private void grouped(Runnable r) {
+        if (group != null) {
+            r.run();
+            return;
+        }
+        group = new CompoundEdit();
+        try {
+            r.run();
+        } finally {
+            CompoundEdit g = group;
+            group = null;
+            g.end();
+            undo.addEdit(g);
+        }
+    }
+
+    private char charAt(int pos) {
+        try {
+            return pos >= 0 && pos < doc.getLength() ? doc.getText(pos, 1).charAt(0) : 0;
+        } catch (BadLocationException e) {
+            return 0;
+        }
+    }
+
+    private String lineBefore(int pos) throws BadLocationException {
+        Element root = doc.getDefaultRootElement();
+        Element line = root.getElement(root.getElementIndex(pos));
+        return doc.getText(line.getStartOffset(), pos - line.getStartOffset());
+    }
+
+    /** 0 = Code, 1 = in "…", 2 = in '…', 3 = Kommentar (grob, nur die Zeile bis zum Cursor). */
+    private static int state(String line) {
+        int st = 0;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (st == 0) {
+                if (c == '"') {
+                    st = 1;
+                } else if (c == '\'') {
+                    st = 2;
+                } else if (c == '/' && i + 1 < line.length() && line.charAt(i + 1) == '/') {
+                    return 3;
+                }
+            } else if (c == '\\') {
+                i++;
+            } else if ((st == 1 && c == '"') || (st == 2 && c == '\'')) {
+                st = 0;
+            }
+        }
+        return st == 0 && line.trim().startsWith("*") ? 3 : st;
+    }
+
+    /** Klammern und Anführungszeichen automatisch schließen bzw. überschreiben. */
+    private boolean typed(char c) {
+        if ("([)]}\"'".indexOf(c) < 0) {
+            return false;
+        }
+        try {
+            int pos = text.getSelectionStart();
+            String sel = text.getSelectedText();
+            int st = state(lineBefore(pos));
+            char next = charAt(pos);
+            char prev = charAt(pos - 1);
+            boolean hasSel = sel != null && !sel.isEmpty();
+            switch (c) {
+                case '(', '[' -> {
+                    String close = c == '(' ? ")" : "]";
+                    if (hasSel) {
+                        grouped(() -> text.replaceSelection(c + sel + close));
+                        return true;
+                    }
+                    if (st == 0 && (next == 0 || Character.isWhitespace(next) || ")]};,.".indexOf(next) >= 0)) {
+                        text.replaceSelection(c + close);
+                        text.setCaretPosition(pos + 1);
+                        return true;
+                    }
+                    return false;
+                }
+                case ')', ']' -> {
+                    if (!hasSel && st == 0 && next == c) {
+                        text.setCaretPosition(pos + 1);
+                        return true;
+                    }
+                    return false;
+                }
+                case '}' -> {
+                    if (hasSel || st != 0) {
+                        return false;
+                    }
+                    if (next == '}') {
+                        text.setCaretPosition(pos + 1);
+                        return true;
+                    }
+                    String before = lineBefore(pos);
+                    if (before.isBlank() && before.length() >= 4) {
+                        // schließende Klammer eine Stufe nach links
+                        grouped(() -> {
+                            try {
+                                doc.remove(pos - 4, 4);
+                                doc.insertString(pos - 4, "}", null);
+                            } catch (BadLocationException ignored) {
+                                // egal
+                            }
+                        });
+                        return true;
+                    }
+                    return false;
+                }
+                default -> { // " oder '
+                    if (hasSel) {
+                        grouped(() -> text.replaceSelection(c + sel + c));
+                        return true;
+                    }
+                    int inside = c == '"' ? 1 : 2;
+                    if (st == inside && next == c) {
+                        text.setCaretPosition(pos + 1);
+                        return true;
+                    }
+                    if (st != 0 || Character.isJavaIdentifierPart(prev)) {
+                        return false;
+                    }
+                    if (next == 0 || Character.isWhitespace(next) || ")]};,".indexOf(next) >= 0) {
+                        text.replaceSelection("" + c + c);
+                        text.setCaretPosition(pos + 1);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        } catch (BadLocationException e) {
+            return false;
+        }
+    }
+
+    /** Rücktaste zwischen () [] {} "" '' löscht beide Zeichen. */
+    private boolean deletePair() {
+        int pos = text.getCaretPosition();
+        if (text.getSelectionStart() != text.getSelectionEnd() || pos == 0) {
+            return false;
+        }
+        String pair = "" + charAt(pos - 1) + charAt(pos);
+        if (!pair.equals("()") && !pair.equals("[]") && !pair.equals("{}") && !pair.equals("\"\"") && !pair.equals("''")) {
+            return false;
+        }
+        try {
+            doc.remove(pos - 1, 2);
+            return true;
+        } catch (BadLocationException e) {
+            return false;
+        }
+    }
+
+    /** Tab: ohne Markierung 4 Leerzeichen, mit Markierung über mehrere Zeilen alle Zeilen einrücken. */
+    private void indent() {
+        Element root = doc.getDefaultRootElement();
+        int a = text.getSelectionStart();
+        int b = text.getSelectionEnd();
+        int first = root.getElementIndex(a);
+        int last = root.getElementIndex(Math.max(a, b - 1));
+        if (a == b || first == last && !(a == root.getElement(first).getStartOffset() && b >= root.getElement(first).getEndOffset() - 1)) {
+            text.replaceSelection("    ");
+            return;
+        }
+        grouped(() -> {
+            try {
+                for (int i = last; i >= first; i--) {
+                    doc.insertString(root.getElement(i).getStartOffset(), "    ", null);
+                }
+            } catch (BadLocationException ignored) {
+                // egal
+            }
+        });
+        text.select(root.getElement(first).getStartOffset(), root.getElement(last).getEndOffset() - 1);
+    }
+
+    /** ⌥⌘L / Strg+Alt+L: ganzen Code formatieren wie in IntelliJ. */
+    private void reformat() {
+        String old = getText();
+        String neu = trainer.complete.Formatter.format(old);
+        if (neu.equals(old)) {
+            return;
+        }
+        // Cursor merken: Zeile und wie viele Nicht-Leerzeichen davor in der Zeile stehen
+        int pos = text.getCaretPosition();
+        Element root = doc.getDefaultRootElement();
+        int lineNo = root.getElementIndex(pos);
+        int chars = 0;
+        try {
+            chars = lineBefore(pos).replaceAll("\\s", "").length();
+        } catch (BadLocationException ignored) {
+            // egal
+        }
+        grouped(() -> {
+            try {
+                ((AbstractDocument) doc).replace(0, doc.getLength(), neu, null);
+            } catch (BadLocationException ignored) {
+                // egal
+            }
+        });
+        highlight();
+        setTabs();
+        Element line = root.getElement(Math.min(lineNo, root.getElementCount() - 1));
+        try {
+            String s = doc.getText(line.getStartOffset(), line.getEndOffset() - 1 - line.getStartOffset());
+            int i = 0;
+            int seen = 0;
+            while (i < s.length() && (seen < chars || Character.isWhitespace(s.charAt(i)) && chars == 0)) {
+                if (!Character.isWhitespace(s.charAt(i))) {
+                    seen++;
+                }
+                i++;
+            }
+            text.setCaretPosition(line.getStartOffset() + i);
+        } catch (BadLocationException ignored) {
+            // egal
+        }
+    }
+
+    /** Zeilen der Markierung (oder die Zeile des Cursors): {Start, Ende inkl. Zeilenumbruch}. */
+    private int[] selectedLines() {
+        Element root = doc.getDefaultRootElement();
+        int a = text.getSelectionStart();
+        int b = text.getSelectionEnd();
+        Element first = root.getElement(root.getElementIndex(a));
+        Element last = root.getElement(root.getElementIndex(b > a ? b - 1 : b));
+        return new int[]{first.getStartOffset(), Math.min(last.getEndOffset(), doc.getLength() + 1)};
+    }
+
+    /** ⌘D: Markierung bzw. Zeile duplizieren. */
+    private void duplicate() {
+        try {
+            int a = text.getSelectionStart();
+            int b = text.getSelectionEnd();
+            if (a != b) {
+                String sel = doc.getText(a, b - a);
+                doc.insertString(b, sel, null);
+                text.select(b, b + sel.length());
+                return;
+            }
+            int[] l = selectedLines();
+            int end = Math.min(l[1], doc.getLength());
+            String s = doc.getText(l[0], end - l[0]);
+            if (!s.endsWith("\n")) {
+                s = "\n" + s;
+                doc.insertString(end, s, null);
+            } else {
+                doc.insertString(end, s, null);
+            }
+            text.setCaretPosition(Math.min(doc.getLength(), a + s.length()));
+        } catch (BadLocationException ignored) {
+            // egal
+        }
+    }
+
+    /** ⌘⌫ / Strg+Y: Zeile löschen. */
+    private void deleteLine() {
+        try {
+            int[] l = selectedLines();
+            int end = Math.min(l[1], doc.getLength());
+            int start = l[0];
+            if (end == doc.getLength() && start > 0 && !doc.getText(start, end - start).endsWith("\n")) {
+                start--; // letzte Zeile: Zeilenumbruch davor mitnehmen
+            }
+            doc.remove(start, end - start);
+            text.setCaretPosition(Math.min(start, doc.getLength()));
+        } catch (BadLocationException ignored) {
+            // egal
+        }
+    }
+
+    /** ⌥⇧↑ / ⌥⇧↓: Zeile(n) verschieben. */
+    private void moveLines(int dir) {
+        try {
+            Element root = doc.getDefaultRootElement();
+            String all = getText() + "\n";
+            int a = text.getSelectionStart();
+            int b = text.getSelectionEnd();
+            int first = root.getElementIndex(a);
+            int last = root.getElementIndex(b > a ? b - 1 : b);
+            if (dir < 0 && first == 0 || dir > 0 && last >= root.getElementCount() - 1) {
+                return;
+            }
+            String[] lines = all.substring(0, all.length() - 1).split("\n", -1);
+            List<String> l = new ArrayList<>(Arrays.asList(lines));
+            int caretOff = a - root.getElement(first).getStartOffset();
+            if (dir < 0) {
+                l.add(last, l.remove(first - 1));
+            } else {
+                l.add(first, l.remove(last + 1));
+            }
+            ((AbstractDocument) doc).replace(0, doc.getLength(), String.join("\n", l), null);
+            Element nf = root.getElement(first + dir);
+            text.setCaretPosition(Math.min(doc.getLength(), nf.getStartOffset() + caretOff));
+            highlight();
+        } catch (BadLocationException ignored) {
+            // egal
+        }
+    }
+
+    /** ⇧⌘↩: Anweisung abschließen (; oder { } ergänzen) und in die nächste Zeile springen. */
+    private void completeStatement() {
+        try {
+            Element root = doc.getDefaultRootElement();
+            Element line = root.getElement(root.getElementIndex(text.getCaretPosition()));
+            int end = line.getEndOffset() - 1;
+            String s = doc.getText(line.getStartOffset(), end - line.getStartOffset());
+            String code = s.replaceAll("//.*$", "").stripTrailing();
+            String indent = s.replaceAll("^(\\s*).*$", "$1");
+            // fehlende schließende Klammern ergänzen
+            int open = 0;
+            for (char c : code.replaceAll("\"(?:\\\\.|[^\"\\\\])*\"", "").toCharArray()) {
+                open += c == '(' ? 1 : c == ')' ? -1 : 0;
+            }
+            int codeEnd = line.getStartOffset() + code.length();
+            String add = ")".repeat(Math.max(0, open));
+            String full = code.trim() + add;
+            if (full.isEmpty() || full.endsWith(";") || full.endsWith("}")) {
+                text.setCaretPosition(end);
+                newline();
+                return;
+            }
+            if (full.endsWith("{")) {
+                text.setCaretPosition(end);
+                newline();
+                return;
+            }
+            String head = full.replaceFirst("^}\\s*", "");
+            boolean block = head.matches("(if|for|while|switch|catch|synchronized|else if)\\b.*\\)")
+                    || head.equals("else") || head.equals("try") || head.equals("do") || head.equals("finally")
+                    || full.matches("(?:[\\w<>\\[\\],]+\\s+)+\\w+\\s*\\([^;]*\\)(\\s*throws.*)?")
+                    && !full.contains("=") && !full.matches("(return|throw|new|yield)\\b.*");
+            if (block) {
+                doc.insertString(codeEnd, add + " {\n" + indent + "    \n" + indent + "}", null);
+                text.setCaretPosition(codeEnd + add.length() + 3 + indent.length() + 4);
+            } else {
+                doc.insertString(codeEnd, add + ";", null);
+                text.setCaretPosition(line.getEndOffset() - 1);
+                newline();
+            }
+        } catch (BadLocationException ignored) {
+            // egal
+        }
     }
 
     private void bind(KeyStroke ks, String name, Runnable r) {
@@ -317,8 +697,9 @@ public class CodeEditor extends JScrollPane {
             String after = doc.getText(pos, Math.max(0, line.getEndOffset() - 1 - pos));
             String indent = before.replaceAll("^(\\s*).*$", "$1");
             if (before.trim().endsWith("{")) {
-                if (after.trim().startsWith("}")) {
-                    text.replaceSelection("\n" + indent + "    \n" + indent);
+                if (after.trim().startsWith("}") || after.isBlank() && unclosedBraces() > 0) {
+                    String close = after.trim().startsWith("}") ? "" : "}";
+                    grouped(() -> text.replaceSelection("\n" + indent + "    \n" + indent + close));
                     text.setCaretPosition(pos + 1 + indent.length() + 4);
                 } else {
                     text.replaceSelection("\n" + indent + "    ");
@@ -331,19 +712,35 @@ public class CodeEditor extends JScrollPane {
         }
     }
 
+    /** Wie viele { mehr als } im Code stehen (Strings, Zeichen und Kommentare zählen nicht). */
+    private int unclosedBraces() {
+        String code = getText().replaceAll("//[^\n]*|/\\*[\\s\\S]*?\\*/|\"(?:\\\\.|[^\"\\\\\n])*\"|'(?:\\\\.|[^'\\\\\n])*'", "");
+        int n = 0;
+        for (char c : code.toCharArray()) {
+            n += c == '{' ? 1 : c == '}' ? -1 : 0;
+        }
+        return n;
+    }
+
+    /** Shift+Tab: Zeile bzw. alle markierten Zeilen eine Stufe ausrücken. */
     private void outdent() {
         try {
-            int pos = text.getCaretPosition();
             Element root = doc.getDefaultRootElement();
-            Element line = root.getElement(root.getElementIndex(pos));
-            int start = line.getStartOffset();
-            String s = doc.getText(start, Math.min(4, line.getEndOffset() - start));
-            int n = 0;
-            while (n < s.length() && s.charAt(n) == ' ') {
-                n++;
-            }
-            if (n > 0) {
-                doc.remove(start, n);
+            int a = text.getSelectionStart();
+            int b = text.getSelectionEnd();
+            int first = root.getElementIndex(a);
+            int last = root.getElementIndex(b > a ? b - 1 : b);
+            for (int i = last; i >= first; i--) {
+                Element line = root.getElement(i);
+                int start = line.getStartOffset();
+                String s = doc.getText(start, Math.min(4, line.getEndOffset() - start));
+                int n = 0;
+                while (n < s.length() && s.charAt(n) == ' ') {
+                    n++;
+                }
+                if (n > 0) {
+                    doc.remove(start, n);
+                }
             }
         } catch (BadLocationException ignored) {
             // egal
