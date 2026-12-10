@@ -80,6 +80,7 @@ public class WorkspacePanel extends JPanel {
     private final JLabel status = new JLabel(" ");
     private final JTextField argsField = new JTextField(8);
     private final JCheckBox autoImports = new JCheckBox("Auto-Imports", true);
+    private final JCheckBox lineSuggest = new JCheckBox("Zeilenvorschläge", true);
     private final JButton runButton = new JButton("▶ Ausführen");
     private final JButton stopButton = new JButton("■ Stopp");
     private final Timer autosave;
@@ -104,6 +105,14 @@ public class WorkspacePanel extends JPanel {
                 + "In IntelliJ macht das Alt+Enter für dich. Schalte es aus, um Imports selbst zu üben.</html>");
         autoImports.setSelected(Boolean.parseBoolean(progress.get("autoImports", "true")));
         autoImports.addActionListener(e -> progress.put("autoImports", String.valueOf(autoImports.isSelected())));
+        lineSuggest.setToolTipText("<html>Schlägt wie IntelliJ den Rest der Zeile grau vor (Tab oder → übernimmt, Esc verwirft).<br>"
+                + "Die Lösung der aktuellen Aufgabe wird nie vorgeschlagen. Zum Üben ohne Hilfe einfach ausschalten.</html>");
+        lineSuggest.setSelected(Boolean.parseBoolean(progress.get("lineSuggest", "true")));
+        trainer.complete.LineSuggest.setEnabled(lineSuggest.isSelected());
+        lineSuggest.addActionListener(e -> {
+            progress.put("lineSuggest", String.valueOf(lineSuggest.isSelected()));
+            trainer.complete.LineSuggest.setEnabled(lineSuggest.isSelected());
+        });
 
         add(buildToolbar(), BorderLayout.NORTH);
 
@@ -191,6 +200,7 @@ public class WorkspacePanel extends JPanel {
         tb.add(new JLabel("Argumente: "));
         argsField.setMaximumSize(new Dimension(110, 28));
         tb.add(argsField);
+        tb.add(lineSuggest);
         tb.add(autoImports);
         return tb;
     }
@@ -257,7 +267,7 @@ public class WorkspacePanel extends JPanel {
     private void addEditor(String name, String text, boolean editable) {
         CodeEditor ed = new CodeEditor(text, editable, name.endsWith(".java"));
         if (editable && name.endsWith(".java")) {
-            ed.enableCompletion(() -> currentFiles().stream().filter(SourceFile::isJava).map(SourceFile::text).toList());
+            ed.enableCompletion(() -> currentFiles().stream().filter(SourceFile::isJava).map(SourceFile::text).toList(), ws.id());
         }
         editors.put(name, ed);
         tabs.addTab(editable ? name : name + " (gegeben)", ed);

@@ -29,9 +29,13 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
@@ -66,7 +70,19 @@ public class CodeEditor extends JScrollPane {
             // kein Zeilenumbruch: lange Zeilen scrollen horizontal
             return getUI().getPreferredSize(this).width <= getParent().getSize().width;
         }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            paintGhost(g);
+        }
     };
+    /** Grauer Zeilenvorschlag am Cursor (null = keiner). */
+    private String ghost;
+    private int ghostPos = -1;
+    private String taskId;
+    private CompletionPopup popup;
+    private final Timer ghostTimer = new Timer(120, e -> updateGhost());
     private final StyledDocument doc = text.getStyledDocument();
     private final UndoManager undo = new UndoManager();
     private CompoundEdit group;
@@ -135,9 +151,107 @@ public class CodeEditor extends JScrollPane {
     }
 
     /** Schaltet die Autovervollständigung ein. files liefert den Code aller Dateien der Aufgabe. */
-    public void enableCompletion(java.util.function.Supplier<java.util.List<String>> files) {
-        if (text.isEditable()) {
-            new CompletionPopup(text, files);
+    public void enableCompletion(java.util.function.Supplier<java.util.List<String>> files, String taskId) {
+        if (!text.isEditable()) {
+            return;
+        }
+        this.taskId = taskId;
+        popup = new CompletionPopup(text, files);
+        ghostTimer.setRepeats(false);
+        doc.addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                clearGhost();
+                ghostTimer.restart();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                clearGhost();
+                ghostTimer.restart();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // nur Farben
+            }
+        });
+        text.addCaretListener(e -> {
+            if (ghost != null && e.getDot() != ghostPos) {
+                clearGhost();
+            }
+        });
+        text.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                clearGhost();
+            }
+        });
+    }
+
+    /* ------------------------------------------------------------ Zeilenvorschlag */
+
+    private void updateGhost() {
+        if (!text.hasFocus() || text.getSelectionStart() != text.getSelectionEnd()) {
+            return;
+        }
+        int pos = text.getCaretPosition();
+        String s = getText();
+        String g = trainer.complete.LineSuggest.suggest(s, Math.min(pos, s.length()), taskId);
+        if (g != null) {
+            ghost = g;
+            ghostPos = pos;
+            text.repaint();
+        }
+    }
+
+    private void clearGhost() {
+        if (ghost != null) {
+            ghost = null;
+            ghostPos = -1;
+            text.repaint();
+        }
+    }
+
+    private boolean ghostShown() {
+        return ghost != null && ghostPos == text.getCaretPosition();
+    }
+
+    /** Tab oder →: Zeilenvorschlag übernehmen. */
+    private boolean acceptGhost() {
+        if (ghost == null || ghostPos != text.getCaretPosition()) {
+            return false;
+        }
+        String g = ghost;
+        int pos = ghostPos;
+        clearGhost();
+        if (popup != null) {
+            popup.hide();
+        }
+        try {
+            doc.insertString(pos, g, null);
+            text.setCaretPosition(pos + g.length());
+            return true;
+        } catch (BadLocationException e) {
+            return false;
+        }
+    }
+
+    private void paintGhost(Graphics g) {
+        if (!ghostShown()) {
+            return;
+        }
+        try {
+            Rectangle r = text.modelToView2D(ghostPos).getBounds();
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setFont(FONT.deriveFont(Font.ITALIC));
+            g2.setColor(Theme.comment);
+            FontMetrics fm = g2.getFontMetrics();
+            g2.drawString(ghost, r.x + 1, r.y + (r.height + fm.getAscent() - fm.getDescent()) / 2);
+            g2.dispose();
+        } catch (BadLocationException ignored) {
+            // egal
         }
     }
 
@@ -325,8 +439,14 @@ public class CodeEditor extends JScrollPane {
 
             @Override
             public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE && e.getModifiersEx() == 0 && deletePair()) {
+                int k = e.getKeyCode();
+                if (k == KeyEvent.VK_BACK_SPACE && e.getModifiersEx() == 0 && deletePair()) {
                     e.consume();
+                } else if (e.getModifiersEx() == 0 && (k == KeyEvent.VK_TAB && ghostShown()
+                        || k == KeyEvent.VK_RIGHT && ghost != null) && acceptGhost()) {
+                    e.consume();
+                } else if (k == KeyEvent.VK_ESCAPE) {
+                    clearGhost();
                 }
             }
         });

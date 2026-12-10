@@ -52,6 +52,8 @@ Klammern `( [ " '` schließen sich beim Tippen selbst, eine getippte schließend
 
 **Autovervollständigung:** Wie in IntelliJ erscheinen beim Tippen Vorschläge, nach einem Punkt (`model.`, `JOptionPane.`) oder nach zwei Buchstaben (`setT…`). Mit ↑ ↓ wählst du, Enter oder Tab übernimmt, Esc schließt. Strg+Leertaste öffnet die Liste jederzeit (auf dem Mac ist Ctrl+Leertaste oft für die Eingabequelle belegt, dann einfach weitertippen). Vorgeschlagen werden Methoden und Konstanten der Swing- und Java-Klassen und deine eigenen Klassen und Variablen. Was in den Musterlösungen vorkommt, steht weiter oben.
 
+**Zeilenvorschläge** (wie „Full Line Completion“ in IntelliJ): Während du tippst, erscheint der Rest der Zeile grau, zum Beispiel `setDefaultClose` → `Operation(JFrame.EXIT_ON_CLOSE);` oder `JButton b = ` → `new JButton();`. Tab oder → übernimmt, Esc verwirft, einfach weitertippen ignoriert ihn. Die Vorschläge kommen aus typischen Mustern, deinem eigenen Code und den Musterlösungen der anderen Aufgaben. Was nur in der Lösung der aktuellen Aufgabe steht, wird nie vorgeschlagen. Mit dem Schalter „Zeilenvorschläge“ oben kannst du sie zum Üben ausschalten.
+
 **Live-Templates** (Kürzel tippen, dann Tab): `sout`, `soutv` (Variable ausgeben), `soutm` (Methodenname), `soutp` (Parameter), `souf`, `serr`, `psvm`/`main`, `fori`, `iter`, `itar`, `ifn`, `inn`, `psf`, `psfs`, `psfi`, `prsf`, `St`, `thr`, `lambda`.
 
 **Postfix-Vervollständigung** (hinter einen Ausdruck tippen): `x.sout`, `x.var`, `x.if`, `x.not`, `x.null`, `x.nn`, `x.for`, `x.fori`, `x.return`, `x.par`, `x.cast`, `x.arg`, `x.try`. Beispiel: `model.getTotalTime().var` wird zu `String totalTime = model.getTotalTime();`.
@@ -104,6 +106,7 @@ Die App ist selbst eine Swing-Anwendung, du kannst also auch ihren Code als Beis
 | `trainer/ui/Theme.java` | Farben, Schriften, Hell/Dunkel |
 | `trainer/ui/CodeEditor.java` | Editor mit Zeilennummern, Farben und Fehlermarkierung |
 | `trainer/ui/CompletionPopup.java` | Vorschlagsliste im Editor (Tasten, Einfügen) |
+| `trainer/complete/LineSuggest.java` | Graue Zeilenvorschläge (Rest der Zeile) |
 | `trainer/complete/Templates.java` | Live-Templates und Postfix-Vorlagen |
 | `trainer/complete/Formatter.java` | Code formatieren (Einrückung, Leerzeichen) |
 | `trainer/complete/Completion.java` | Sucht die Vorschläge: JDK-Klassen per Reflection, eigene Klassen, Variablen, Snippets |

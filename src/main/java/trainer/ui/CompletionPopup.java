@@ -108,6 +108,9 @@ final class CompletionPopup {
         text.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
+                if (e.isConsumed()) {
+                    return;
+                }
                 if (!popup.isVisible()) {
                     // Live-Template: Kürzel tippen, dann Tab (z. B. sout, psvm, fori)
                     if (e.getKeyCode() == KeyEvent.VK_TAB && e.getModifiersEx() == 0
@@ -275,6 +278,10 @@ final class CompletionPopup {
         } catch (BadLocationException e) {
             return "";
         }
+    }
+
+    boolean isShowing() {
+        return popup.isVisible();
     }
 
     void hide() {

@@ -72,6 +72,11 @@ public class MainWindow extends JFrame {
         this.content = content;
         this.progress = progress;
         trainer.complete.Completion.setPreferred(wordsOf(content));
+        java.util.Map<String, java.util.List<String>> solutions = new java.util.HashMap<>();
+        content.modules().forEach(m -> m.tasks().forEach(t ->
+                solutions.put(t.id(), t.solution().stream().map(f -> f.text()).toList())));
+        content.exams().forEach(e -> solutions.put(e.id(), e.solution().stream().map(f -> f.text()).toList()));
+        trainer.complete.LineSuggest.setSolutions(solutions);
         setTitle("Swing-Klausurtrainer – User Interaction");
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
